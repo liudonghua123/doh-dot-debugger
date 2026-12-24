@@ -1,0 +1,215 @@
+name: Release (Rust + GPUI)
+
+on:
+  push:
+    tags:
+      # Rust app releases, e.g. rust-1.0.1
+      - 'rust-*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing rust-* release tag to build and publish (e.g. rust-1.0.1)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-rust-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetype6-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev wayland-protocols
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Cargo tests
+        working-directory: rust
+        run: cargo test
+
+  build:
+    name: Build (${{ matrix.label }})
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            label: macOS universal
+            suffix: darwin-universal.zip
+          - os: windows-latest
+            label: Windows x64
+            suffix: windows-amd64.zip
+          - os: ubuntu-latest
+            label: Linux x64
+            suffix: linux-amd64.tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetype6-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev wayland-protocols
+
+      - name: Set up Rust (with macOS targets)
+        if: runner.os == 'macOS'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Set up Rust
+        if: runner.os != 'macOS'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Resolve version
+        shell: bash
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VERSION="${TAG#rust-}"
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+          echo "RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Building $TAG (version $VERSION)"
+
+      - name: Build (macOS universal)
+        if: runner.os == 'macOS'
+        working-directory: rust
+        shell: bash
+        run: |
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+          mkdir -p target/universal
+          lipo -create \
+            target/aarch64-apple-darwin/release/doh-dot-debugger-gpui \
+            target/x86_64-apple-darwin/release/doh-dot-debugger-gpui \
+            -output target/universal/doh-dot-debugger-gpui
+
+      - name: Build (Windows / Linux)
+        if: runner.os != 'macOS'
+        working-directory: rust
+        shell: bash
+        run: cargo build --release
+
+      - name: Package macOS app
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          APP="doh-dot-debugger-gpui.app"
+          mkdir -p "$APP/Contents/MacOS"
+          cat > "$APP/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleExecutable</key><string>doh-dot-debugger-gpui</string>
+            <key>CFBundleIdentifier</key><string>io.github.liudonghua123.doh-dot-debugger-gpui</string>
+            <key>CFBundleName</key><string>doh-dot-debugger-gpui</string>
+            <key>CFBundleVersion</key><string>${RELEASE_VERSION}</string>
+            <key>CFBundleShortVersionString</key><string>${RELEASE_VERSION}</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          PLIST
+          cp target/universal/doh-dot-debugger-gpui "$APP/Contents/MacOS/"
+          mkdir -p dist
+          zip -qry "dist/doh-dot-debugger-gpui-${RELEASE_VERSION}-${{ matrix.suffix }}" "$APP"
+
+      - name: Package Windows binary
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Force -Path rust/target/release/doh-dot-debugger-gpui.exe -DestinationPath "dist/doh-dot-debugger-gpui-$env:RELEASE_VERSION-${{ matrix.suffix }}"
+
+      - name: Package Linux binary
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          mkdir -p dist
+          tar -czf "dist/doh-dot-debugger-gpui-${RELEASE_VERSION}-${{ matrix.suffix }}" -C rust/target/release doh-dot-debugger-gpui
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-rust-${{ runner.os }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dist-rust-*
+          merge-multiple: true
+          path: dist
+
+      - name: Resolve release tag
+        shell: bash
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VERSION="${TAG#rust-}"
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+          echo "RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Generate checksums
+        shell: bash
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create / update release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: Rust + GPUI ${{ env.RELEASE_VERSION }}
+          body: |
+            Native Rust + GPUI build of the DoH/DoT debugger (branch `gpui`).
+
+            - macOS universal (.app, Metal via runtime shaders, macOS 11+)
+            - Windows x64 (Direct3D 12)
+            - Linux x64 (X11 / Wayland, wgpu)
+
+            RFC 8484 DoH (manual HTTP/2 client over rustls, ALPN h2), Google DoH
+            JSON, RFC 7858 DoT; Wireshark-style layered dissection of TLS, HTTP/2
+            and DNS with per-byte hex highlighting.
+          files: dist/*
+          generate_release_notes: true
+          fail_on_unmatched_files: true

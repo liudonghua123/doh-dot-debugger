@@ -23,6 +23,8 @@ concurrency:
 jobs:
   test:
     name: Test
+    # Skip rust-* tags — those belong to .github/workflows/release-rust.yml
+    if: ${{ !startsWith(inputs.tag || github.ref_name, 'rust-') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -60,6 +62,7 @@ jobs:
   build:
     name: Build (${{ matrix.label }})
     needs: test
+    if: ${{ !startsWith(inputs.tag || github.ref_name, 'rust-') }}
     strategy:
       fail-fast: false
       matrix:
@@ -159,6 +162,7 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: build
+    if: ${{ !startsWith(inputs.tag || github.ref_name, 'rust-') }}
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts

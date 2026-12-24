@@ -37,7 +37,21 @@ cargo build --release
 
 Requirements: Rust 1.90+; macOS 11+ with Xcode CLT (uses Metal + CoreText
 natively). Linux requires GTK/WebKit-free stack — GPUI uses winit directly
-(`x11`/`wayland` features), so no WebView runtime is needed.
+(`x11`/`wayland` features), so no WebView runtime is needed. Linux system
+packages: `pkg-config libfontconfig1-dev libfreetype6-dev libxkbcommon-dev
+libxkbcommon-x11-dev libwayland-dev`.
+
+## Download
+
+Prebuilt binaries are published by GitHub Actions (`release-rust.yml`) for
+tags like `rust-1.0.1`: see
+[Releases](https://github.com/liudonghua123/doh-dot-debugger/releases) for
+`doh-dot-debugger-gpui-*-darwin-universal.zip`, `-windows-amd64.zip` and
+`-linux-amd64.tar.gz`. Release a new version with:
+
+```bash
+git tag rust-1.0.1 && git push origin rust-1.0.1
+```
 
 ## Test
 
