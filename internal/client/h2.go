@@ -44,7 +44,12 @@ type H2Result struct {
 }
 
 // H2Request executes a single HTTP/2 request over TLS while tapping every byte.
-func H2Request(ctx context.Context, req model.QueryRequest, rawURL string, dnsQuery []byte, getRFC8484 bool, googleParams url.Values) (*H2Result, error) {
+func H2Request(ctx context.Context, req model.QueryRequest, rawURL string, dnsQuery []byte, getRFC8484 bool, googleParams url.Values) (result *H2Result, err error) {
+	defer func() {
+		if err != nil {
+			emitStage(ctx, "error", "error", err.Error())
+		}
+	}()
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, fmt.Errorf("invalid endpoint URL: %w", err)
@@ -68,6 +73,7 @@ func H2Request(ctx context.Context, req model.QueryRequest, rawURL string, dnsQu
 
 	res := &H2Result{Headers: make(http.Header)}
 
+	emitStage(ctx, "tcp", "info", "Connecting TCP to "+addr)
 	t0 := time.Now()
 	dialer := &net.Dialer{Timeout: timeout}
 	rawConn, err := dialer.DialContext(ctx, "tcp", addr)
@@ -77,7 +83,9 @@ func H2Request(ctx context.Context, req model.QueryRequest, rawURL string, dnsQu
 	wire := NewTapConn(rawConn)
 	defer wire.Close()
 	res.TCPMs = float64(time.Since(t0).Microseconds()) / 1000
+	emitStage(ctx, "tcp", "ok", fmt.Sprintf("TCP connected to %s (%s)", addr, msText(res.TCPMs)))
 
+	emitStage(ctx, "tls", "info", "TLS handshake (ALPN h2)...")
 	t1 := time.Now()
 	tlsCfg := &tls.Config{
 		ServerName:         host,
@@ -106,6 +114,8 @@ func H2Request(ctx context.Context, req model.QueryRequest, rawURL string, dnsQu
 			res.ServerCert = cert.DNSNames[0]
 		}
 	}
+	emitStage(ctx, "tls", "ok", fmt.Sprintf("%s · ALPN %s · %s · CN %s (%s)",
+		res.TLSInfo.Version, res.TLSInfo.ALPN, res.TLSInfo.CipherSuite, res.ServerCert, msText(res.TLSMs)))
 
 	plain := NewPlainTap(tlsConn)
 	if _, err := plain.Write([]byte(clientPreface)); err != nil {
@@ -172,6 +182,7 @@ func H2Request(ctx context.Context, req model.QueryRequest, rawURL string, dnsQu
 		}
 	}
 
+	emitStage(ctx, "http2", "info", fmt.Sprintf("Sending HTTP/2 %s %s", method, path))
 	t2 := time.Now()
 	if err := framer.WriteHeaders(http2.HeadersFrameParam{
 		StreamID:      1,
@@ -187,6 +198,7 @@ func H2Request(ctx context.Context, req model.QueryRequest, rawURL string, dnsQu
 		}
 	}
 	res.ReqMs = float64(time.Since(t2).Microseconds()) / 1000
+	emitStage(ctx, "http2", "ok", fmt.Sprintf("Request sent (%d plaintext bytes, %s)", len(plain.Tx.Bytes()), msText(res.ReqMs)))
 
 	// Read response frames until END_STREAM on stream 1.
 	hdec := hpack.NewDecoder(4096, func(f hpack.HeaderField) {
@@ -231,6 +243,7 @@ func H2Request(ctx context.Context, req model.QueryRequest, rawURL string, dnsQu
 	res.RespMs = float64(time.Since(t3).Microseconds()) / 1000
 	res.Body = body.Bytes()
 	res.Status, _ = strconv.Atoi(res.Headers.Get(":status"))
+	emitStage(ctx, "http2", "ok", fmt.Sprintf("HTTP/2 response %d · %d body bytes (%s)", res.Status, len(res.Body), msText(res.RespMs)))
 	res.PlainTX = plain.Tx.Bytes()
 	res.PlainRX = plain.Rx.Bytes()
 	res.WireAppTX = wire.Tx.Bytes()[len(res.WireHandshakeTX):]

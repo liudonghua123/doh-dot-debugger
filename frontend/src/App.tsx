@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CheckUpdate, GetPresets, GetUpdateConfig, OpenExternal, RunQuery, SetUpdateConfig, Version } from '../wailsjs/go/main/App'
+import { CheckUpdate, DeletePreset, GetPresets, GetUpdateConfig, OpenExternal, ResetPresets, RunQuery, SavePreset, SetUpdateConfig, Version } from '../wailsjs/go/main/App'
 import { t, type Lang } from './i18n'
-import type { Field, Preset, QueryRequest, Session, UpdateConfig, UpdateInfo } from './types'
+import type { Field, LogEntry, Preset, QueryRequest, Session, UpdateConfig, UpdateInfo } from './types'
 import { ancestorsOf, deepestFieldAt, flattenFields, uniqueLayers } from './protocol'
 import { PacketList } from './components/PacketList'
 import { ProtocolTree } from './components/ProtocolTree'
 import { HexViewer } from './components/HexViewer'
+import { CaptureLog } from './components/CaptureLog'
+import { PresetDialog } from './components/PresetDialog'
 import { UpdateDialog } from './components/UpdateDialog'
-import { IconAlert, IconBell, IconCheck, IconChevron, IconClose, IconCopy, IconDownload, IconGlobe, IconLayers, IconMoon, IconPlay, IconRefresh, IconShield, IconSun } from './icons'
+import { IconAlert, IconBell, IconCheck, IconChevron, IconClock, IconClose, IconCopy, IconDownload, IconGlobe, IconLayers, IconMoon, IconPlay, IconRefresh, IconSettings, IconShield, IconSun, IconTerminal } from './icons'
 import './styles.css'
 
 const QTYPES = ['A', 'AAAA', 'CNAME', 'MX', 'NS', 'PTR', 'SOA', 'SRV', 'TXT', 'CAA', 'DNSKEY', 'DS', 'RRSIG', 'HTTPS', 'SVCB', 'ANY']
@@ -49,14 +51,18 @@ export default function App() {
 
   const [session, setSession] = useState<Session | null>(null)
   const [running, setRunning] = useState(false)
+  const [runStartedAt, setRunStartedAt] = useState(0)
+  const [elapsedMs, setElapsedMs] = useState(0)
+  const [liveLogs, setLiveLogs] = useState<LogEntry[]>([])
   const [selectedPacketId, setSelectedPacketId] = useState<number | null>(null)
   const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null)
   const [hoveredFieldId, setHoveredFieldId] = useState<string | null>(null)
   const [syntheticField, setSyntheticField] = useState<Field | undefined>(undefined)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [filter, setFilter] = useState('')
-  const [bottomTab, setBottomTab] = useState<'hex' | 'json'>('hex')
+  const [bottomTab, setBottomTab] = useState<'hex' | 'json' | 'log'>('hex')
   const [copied, setCopied] = useState(false)
+  const [presetOpen, setPresetOpen] = useState(false)
 
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
   const versionRef = useRef('')
@@ -99,9 +105,22 @@ export default function App() {
       if (c.autoCheck) void doCheckUpdate(false)
     }).catch(() => {})
     const runtime = (window as unknown as { runtime?: { EventsOn?: (name: string, cb: (d: unknown) => void) => (() => void) | void } }).runtime
-    const off = runtime?.EventsOn?.('update:checked', applyUpdateInfo)
-    return () => { if (typeof off === 'function') off() }
+    const offUpdate = runtime?.EventsOn?.('update:checked', applyUpdateInfo)
+    const offLog = runtime?.EventsOn?.('query:log', (raw) => {
+      setLiveLogs((prev) => [...prev, raw as LogEntry])
+    })
+    return () => {
+      if (typeof offUpdate === 'function') offUpdate()
+      if (typeof offLog === 'function') offLog()
+    }
   }, [applyUpdateInfo, doCheckUpdate])
+
+  useEffect(() => {
+    if (!running || !runStartedAt) return
+    setElapsedMs(Date.now() - runStartedAt)
+    const id = window.setInterval(() => setElapsedMs(Date.now() - runStartedAt), 100)
+    return () => window.clearInterval(id)
+  }, [running, runStartedAt])
 
   const toggleAutoCheck = async (enabled: boolean) => {
     try {
@@ -127,6 +146,25 @@ export default function App() {
     if (next === 'doh-rfc8484') setMethod('POST')
   }
 
+  const usePreset = (p: Preset) => {
+    setMode(p.mode)
+    setEndpoint(p.endpoint)
+    if (p.mode === 'doh-rfc8484') setMethod('POST')
+  }
+
+  const handleSavePreset = async (p: Preset) => {
+    const next = await SavePreset(p)
+    setPresets(next as unknown as Preset[])
+  }
+
+  const handleDeletePreset = (id: string) => {
+    setPresets(DeletePreset(id) as unknown as Preset[])
+  }
+
+  const handleResetPresets = () => {
+    setPresets(ResetPresets() as unknown as Preset[])
+  }
+
   const selectPacket = useCallback((id: number) => {
     setSelectedPacketId(id)
     setSelectedFieldId(null)
@@ -138,6 +176,9 @@ export default function App() {
 
   const run = async () => {
     setRunning(true)
+    setLiveLogs([])
+    setRunStartedAt(Date.now())
+    setElapsedMs(0)
     try {
       const req: QueryRequest = {
         mode, endpoint, name, qtype, method, rd, cd, do: doBit, edns,
@@ -156,15 +197,28 @@ export default function App() {
         setExpanded(initialExpanded(preferred.fields, 3))
       }
     } catch (err) {
+      const msg = String(err)
+      setLiveLogs((prev) => [...prev, { time: new Date().toLocaleTimeString(), stage: 'error', level: 'error', message: msg }])
       setSession({
         id: 'err', mode, endpoint, queryName: name, queryType: qtype, status: 'error',
-        error: String(err), startedAt: new Date().toISOString(), totalMs: 0,
-        packets: [], timings: [], summary: String(err),
+        error: msg, startedAt: new Date().toISOString(), totalMs: 0,
+        packets: [], timings: [], logs: liveLogs, summary: msg,
       })
     } finally {
       setRunning(false)
     }
   }
+
+  const stagePipeline = mode === 'dot'
+    ? ['dns', 'tcp', 'tls', 'dot', 'parse', 'done']
+    : ['dns', 'tcp', 'tls', 'http2', 'parse', 'done']
+  const stageNames: Record<string, string> = {
+    dns: L.stageDns, tcp: L.stageTcp, tls: L.stageTls, http2: L.stageHttp2,
+    dot: L.stageDot, parse: L.stageParse, done: L.stageDone,
+  }
+  const currentStage = liveLogs.length ? liveLogs[liveLogs.length - 1].stage : ''
+  const activeStageIndex = stagePipeline.indexOf(currentStage)
+  const displayLogs = running ? liveLogs : (session?.logs?.length ? session.logs : liveLogs)
 
   const packet = useMemo(
     () => session?.packets.find((p) => p.id === selectedPacketId) ?? null,
@@ -320,7 +374,7 @@ export default function App() {
           )}
           <button className="run-btn" onClick={run} disabled={running}>
             {running ? <span className="spinner" /> : <IconPlay width={15} height={15} />}
-            <span>{running ? L.running : L.run}</span>
+            <span>{running ? `${L.running} ${(elapsedMs / 1000).toFixed(1)}s` : L.run}</span>
           </button>
         </div>
 
@@ -331,6 +385,9 @@ export default function App() {
               {p.name}
             </button>
           ))}
+          <button className="adv-toggle" onClick={() => setPresetOpen(true)}>
+            <IconSettings width={13} height={13} /> {L.managePresets}
+          </button>
           <button className="adv-toggle" onClick={() => setShowAdvanced(!showAdvanced)}>
             {L.options} <IconChevron width={13} height={13} style={{ transform: showAdvanced ? 'rotate(90deg)' : 'none' }} />
           </button>
@@ -362,7 +419,34 @@ export default function App() {
         )}
       </section>
 
-      {session && (
+      {running ? (
+        <section className="summary-strip loading-card">
+          <div className="summary-main">
+            <span className="spinner accent" />
+            <b>{L.capturing} {name} {qtype}</b>
+            <span className="meta-chip"><IconClock width={11} height={11} /> {L.elapsed} {(elapsedMs / 1000).toFixed(1)}s</span>
+            <span className="meta-chip muted">{endpoint}</span>
+          </div>
+          <div className="stage-steps">
+            {stagePipeline.map((st, i) => {
+              const done = activeStageIndex > i || currentStage === 'done'
+              const active = i === activeStageIndex && currentStage !== 'done'
+              return (
+                <span key={st} className={`stage-step${done ? ' done' : ''}${active ? ' active' : ''}`}>
+                  {done ? <IconCheck width={11} height={11} /> : active ? <span className="spinner tiny" /> : <i />}
+                  {stageNames[st]}
+                </span>
+              )
+            })}
+          </div>
+          {liveLogs.length > 0 && (
+            <div className="live-log-line">
+              <span className={`log-stage st-${liveLogs[liveLogs.length - 1].stage}`}>{stageNames[liveLogs[liveLogs.length - 1].stage] ?? liveLogs[liveLogs.length - 1].stage}</span>
+              <span>{liveLogs[liveLogs.length - 1].message}</span>
+            </div>
+          )}
+        </section>
+      ) : session && (
         <section className="summary-strip">
           <div className="summary-main">
             <span className={`status-pill ${session.status}`}>
@@ -400,7 +484,7 @@ export default function App() {
         </section>
       )}
 
-      {running && <div className="loading-bar">{L.loading}</div>}
+      {running && <div className="loading-bar" aria-label={L.loading} />}
 
       <main className="workspace">
         <div className="pane packet-pane">
@@ -445,6 +529,11 @@ export default function App() {
                 {session?.jsonText && (
                   <button className={bottomTab === 'json' ? 'active' : ''} onClick={() => setBottomTab('json')}>{L.jsonTab}</button>
                 )}
+                <button className={bottomTab === 'log' ? 'active' : ''} onClick={() => setBottomTab('log')}>
+                  <IconTerminal width={11} height={11} style={{ marginRight: 4, verticalAlign: '-1px' }} />
+                  {L.logTab}
+                  {displayLogs.length > 0 && <span className="tab-count">{displayLogs.length}</span>}
+                </button>
               </div>
               {packet && bottomTab === 'hex' && (
                 <div className="legend">
@@ -464,7 +553,9 @@ export default function App() {
                 </span>
               )}
             </div>
-            {packet && bottomTab === 'hex' ? (
+            {bottomTab === 'log' ? (
+              <CaptureLog logs={displayLogs} labels={L} running={running} />
+            ) : packet && bottomTab === 'hex' ? (
               <HexViewer packet={packet} selectedField={selectedField} hoveredField={hoveredField}
                 onByteClick={handleByteClick} onByteHover={handleByteHover} labels={L} />
             ) : bottomTab === 'json' && session?.jsonText ? (
@@ -480,6 +571,10 @@ export default function App() {
         config={updateConfig} checking={checkingUpdate} onCheck={(force) => void doCheckUpdate(force)}
         onToggleAuto={(enabled) => void toggleAutoCheck(enabled)} onOpen={openExternal}
         labels={L} version={version} />
+
+      <PresetDialog open={presetOpen} onClose={() => setPresetOpen(false)} presets={presets}
+        mode={mode} onSave={handleSavePreset} onDelete={handleDeletePreset}
+        onReset={handleResetPresets} onUse={usePreset} labels={L} />
     </div>
   )
 }

@@ -23,3 +23,9 @@ export const IconRefresh = (p: P) => <svg {...base(p)}><path d="M20 11a8 8 0 10-
 export const IconExternal = (p: P) => <svg {...base(p)}><path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 01-2 2H6a2 2 0 01-2-2V8a2 2 0 012-2h4" /></svg>
 export const IconClose = (p: P) => <svg {...base(p)}><path d="M18 6L6 18M6 6l12 12" /></svg>
 export const IconBell = (p: P) => <svg {...base(p)}><path d="M18 8a6 6 0 10-12 0c0 7-3 8-3 8h18s-3-1-3-8M13.7 20a2 2 0 01-3.4 0" /></svg>
+export const IconSettings = (p: P) => <svg {...base(p)}><path d="M4 7h16M4 17h16M9 4v6M15 14v6" /><circle cx="9" cy="7" r="2" /><circle cx="15" cy="17" r="2" /></svg>
+export const IconEdit = (p: P) => <svg {...base(p)}><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4L16.5 3.5z" /></svg>
+export const IconTrash = (p: P) => <svg {...base(p)}><path d="M3 6h18M8 6V4a1 1 0 011-1h6a1 1 0 011 1v2M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6M10 11v6M14 11v6" /></svg>
+export const IconPlus = (p: P) => <svg {...base(p)}><path d="M12 5v14M5 12h14" /></svg>
+export const IconTerminal = (p: P) => <svg {...base(p)}><rect x="2" y="4" width="20" height="16" rx="2" /><path d="M6 9l3 3-3 3M12 15h6" /></svg>
+export const IconClock = (p: P) => <svg {...base(p)}><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>

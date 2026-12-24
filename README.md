@@ -16,6 +16,8 @@ A cross-platform desktop GUI for inspecting encrypted DNS traffic, built with **
   - Collapsible protocol tree with exact byte spans, synchronized bidirectionally with the hex view.
   - Hex dump tinted per protocol layer (TLS purple, HTTP/2 amber, DNS green, JSON cyan, TCP blue) with a divider marking the boundary between on-the-wire TLS records and TLS-decrypted plaintext.
   - Layer legend, expand/collapse all, copy hex, JSON export, light/dark theme, EN/中文 i18n.
+- **Live capture log & loading stages** — clicking *Send Query* shows a live stage pipeline (DNS encode → TCP → TLS → HTTP/2 or DoT → dissect → done), elapsed timer, and streaming log lines; the full timestamped log remains available in the **Capture Log** tab and in exported JSON.
+- **Editable presets** — add, edit, delete, or reset resolver presets from *Manage presets* (persisted at `os.UserConfigDir()/doh-dot-debugger/presets.json`, override with `PRESETS_FILE`). Built-ins include Google, Cloudflare, AdGuard, Quad9 and `https://doh.scholar.work/dns-query`.
 - **DNS flags & EDNS0** — RD / CD / DO / EDNS0, EDNS Client Subnet (CIDR), configurable timeout, optional TLS certificate verification bypass for self-signed test resolvers.
 - **Timing breakdown** — TCP connect, TLS handshake, request, and response durations.
 - **Auto / manual update checks** — queries the GitHub Releases API on startup (at most once every 24 hours, cached in the OS user config directory) and on demand via the toolbar. Shows a banner with the latest version, release notes, and a platform-matched download; auto-check can be toggled in the version dialog.
@@ -34,6 +36,8 @@ internal/parse/
   json.go                        Offset-aware JSON tree builder
   compose.go                     Merges wire + decrypted plaintext into a single frame with layer spans
 internal/client/
+  presets.go                     Built-in presets + persisted user overrides/custom presets
+  log.go                         Context-based stage logger streamed to the UI
   tap.go                         net.Conn / TLS plaintext byte recorders
   h2.go                          Manual HTTP/2 RFC 8484 client (x/net/http2 Framer + hpack)
   dot.go                         RFC 7858 DoT client
@@ -115,6 +119,8 @@ MIT — see [LICENSE](LICENSE).
 - **真实抓包解析**：在 TCP 连接与 TLS 连接两层挂载字节记录器，对 TLS 握手记录、HTTP/2 帧、HPACK 头部、DNS/JSON 载荷逐字节解析，而非从高层 API 伪造。
 - **类 Wireshark 视图**：数据包列表与过滤、可折叠协议树、按协议层着色的十六进制视图（TLS 紫 / HTTP/2 橙 / DNS 绿 / JSON 青），树与 Hex 双向联动高亮，并标出「线上 TLS 密文」与「TLS 解密明文」的分界。
 - **辅助能力**：RD/CD/DO/EDNS0、EDNS 客户端子网、自定义超时、自签名证书跳过校验、耗时分解、JSON 导出、浅/深色主题、中英双语切换。
+- **实时日志与阶段加载**：点击「发送查询」展示 DNS 编码 → TCP → TLS → HTTP/2 / DoT → 解析 → 完成的分阶段进度、耗时计时与实时日志行；完整日志可在「抓包日志」标签页查看并随 JSON 一起导出。
+- **预设管理**：支持新增、编辑、删除、恢复默认预设，持久化到用户配置目录；内置包含 `https://doh.scholar.work/dns-query`。
 
 - **自动 / 手动检查更新**：启动时向 GitHub Releases API 检查新版本（默认开启，24 小时节流并缓存在用户配置目录），顶栏刷新按钮可强制检查；发现新版本时显示更新横幅、更新日志与匹配当前系统的下载链接。
 

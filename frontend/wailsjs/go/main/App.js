@@ -6,6 +6,10 @@ export function CheckUpdate(arg1) {
   return window['go']['main']['App']['CheckUpdate'](arg1);
 }
 
+export function DeletePreset(arg1) {
+  return window['go']['main']['App']['DeletePreset'](arg1);
+}
+
 export function GetPresets() {
   return window['go']['main']['App']['GetPresets']();
 }
@@ -22,8 +26,16 @@ export function RepoSlug() {
   return window['go']['main']['App']['RepoSlug']();
 }
 
+export function ResetPresets() {
+  return window['go']['main']['App']['ResetPresets']();
+}
+
 export function RunQuery(arg1) {
   return window['go']['main']['App']['RunQuery'](arg1);
+}
+
+export function SavePreset(arg1) {
+  return window['go']['main']['App']['SavePreset'](arg1);
 }
 
 export function SetUpdateConfig(arg1) {

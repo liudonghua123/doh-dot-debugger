@@ -86,6 +86,24 @@ export namespace model {
 	        this.summary = source["summary"];
 	    }
 	}
+	export class LogEntry {
+	    time: string;
+	    stage: string;
+	    level: string;
+	    message: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new LogEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.time = source["time"];
+	        this.stage = source["stage"];
+	        this.level = source["level"];
+	        this.message = source["message"];
+	    }
+	}
 	export class Segment {
 	    start: number;
 	    length: number;
@@ -255,6 +273,7 @@ export namespace model {
 	    totalMs: number;
 	    packets: Packet[];
 	    timings: Timing[];
+	    logs: LogEntry[];
 	    summary: string;
 	    jsonText?: string;
 	    tlsServer?: string;
@@ -282,6 +301,7 @@ export namespace model {
 	        this.totalMs = source["totalMs"];
 	        this.packets = this.convertValues(source["packets"], Packet);
 	        this.timings = this.convertValues(source["timings"], Timing);
+	        this.logs = this.convertValues(source["logs"], LogEntry);
 	        this.summary = source["summary"];
 	        this.jsonText = source["jsonText"];
 	        this.tlsServer = source["tlsServer"];

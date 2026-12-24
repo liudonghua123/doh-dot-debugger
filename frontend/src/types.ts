@@ -45,6 +45,13 @@ export interface Timing {
   ms: number
 }
 
+export interface LogEntry {
+  time: string
+  stage: string
+  level: string // info | ok | warn | error
+  message: string
+}
+
 export interface Answer {
   name: string
   type: string
@@ -65,6 +72,7 @@ export interface Session {
   totalMs: number
   packets: Packet[]
   timings: Timing[]
+  logs?: LogEntry[]
   summary: string
   jsonText?: string
   tlsServer?: string

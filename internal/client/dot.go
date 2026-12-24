@@ -33,7 +33,12 @@ type DotResult struct {
 }
 
 // DotRequest performs an RFC 7858 DNS-over-TLS query while tapping every byte.
-func DotRequest(ctx context.Context, req model.QueryRequest, endpoint string, dnsQuery []byte) (*DotResult, error) {
+func DotRequest(ctx context.Context, req model.QueryRequest, endpoint string, dnsQuery []byte) (result *DotResult, err error) {
+	defer func() {
+		if err != nil {
+			emitStage(ctx, "error", "error", err.Error())
+		}
+	}()
 	host, port, err := parseDotEndpoint(endpoint)
 	if err != nil {
 		return nil, err
@@ -46,16 +51,20 @@ func DotRequest(ctx context.Context, req model.QueryRequest, endpoint string, dn
 	defer cancel()
 
 	res := &DotResult{}
+	addr := net.JoinHostPort(host, port)
+	emitStage(ctx, "tcp", "info", "Connecting TCP to "+addr)
 	t0 := time.Now()
 	dialer := &net.Dialer{Timeout: timeout}
-	rawConn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, port))
+	rawConn, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("TCP connect to %s:%s failed: %w", host, port, err)
 	}
 	wire := NewTapConn(rawConn)
 	defer wire.Close()
 	res.TCPMs = float64(time.Since(t0).Microseconds()) / 1000
+	emitStage(ctx, "tcp", "ok", fmt.Sprintf("TCP connected to %s (%s)", addr, msText(res.TCPMs)))
 
+	emitStage(ctx, "tls", "info", "TLS handshake (RFC 7858 DoT)...")
 	t1 := time.Now()
 	cfg := &tls.Config{
 		ServerName:         host,
@@ -83,17 +92,21 @@ func DotRequest(ctx context.Context, req model.QueryRequest, endpoint string, dn
 			res.ServerCert = cert.DNSNames[0]
 		}
 	}
+	emitStage(ctx, "tls", "ok", fmt.Sprintf("%s · ALPN %s · %s · CN %s (%s)",
+		res.TLSInfo.Version, res.TLSInfo.ALPN, res.TLSInfo.CipherSuite, res.ServerCert, msText(res.TLSMs)))
 
 	plain := NewPlainTap(tlsConn)
 	framed := make([]byte, 2+len(dnsQuery))
 	binary.BigEndian.PutUint16(framed[:2], uint16(len(dnsQuery)))
 	copy(framed[2:], dnsQuery)
 
+	emitStage(ctx, "dot", "info", fmt.Sprintf("Sending DoT query (%d DNS bytes, 2-byte length prefix)", len(dnsQuery)))
 	t2 := time.Now()
 	if _, err := plain.Write(framed); err != nil {
 		return nil, fmt.Errorf("write DoT query: %w", err)
 	}
 	res.ReqMs = float64(time.Since(t2).Microseconds()) / 1000
+	emitStage(ctx, "dot", "ok", fmt.Sprintf("Query sent (%d TLS plaintext bytes, %s)", len(framed), msText(res.ReqMs)))
 
 	t3 := time.Now()
 	var lenBuf [2]byte
@@ -109,6 +122,7 @@ func DotRequest(ctx context.Context, req model.QueryRequest, endpoint string, dn
 		return nil, fmt.Errorf("read DoT response: %w", err)
 	}
 	res.RespMs = float64(time.Since(t3).Microseconds()) / 1000
+	emitStage(ctx, "dot", "ok", fmt.Sprintf("DoT response received (%d DNS bytes, %s)", len(resp), msText(res.RespMs)))
 	res.Response = resp
 	res.PlainTX = plain.Tx.Bytes()
 	res.PlainRX = plain.Rx.Bytes()

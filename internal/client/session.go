@@ -18,16 +18,7 @@ import (
 
 // Presets returns well-known resolver endpoints grouped by mode.
 func Presets() []model.Preset {
-	return []model.Preset{
-		{ID: "google-doh-rfc8484", Name: "Google DNS (RFC 8484)", Endpoint: "https://dns.google/dns-query", Mode: "doh-rfc8484", Note: "HTTP/2 application/dns-message"},
-		{ID: "google-doh-json", Name: "Google DNS (JSON API)", Endpoint: "https://dns.google/resolve", Mode: "doh-google", Note: "Google DNS-over-HTTPS JSON"},
-		{ID: "cloudflare-doh", Name: "Cloudflare DNS (RFC 8484)", Endpoint: "https://cloudflare-dns.com/dns-query", Mode: "doh-rfc8484", Note: "HTTP/2 application/dns-message"},
-		{ID: "adguard-doh", Name: "AdGuard DNS (RFC 8484)", Endpoint: "https://dns.adguard-dns.com/dns-query", Mode: "doh-rfc8484", Note: "HTTP/2 application/dns-message"},
-		{ID: "quad9-doh", Name: "Quad9 DNS (RFC 8484)", Endpoint: "https://dns.quad9.net/dns-query", Mode: "doh-rfc8484", Note: "HTTP/2 application/dns-message"},
-		{ID: "google-dot", Name: "Google DNS (DoT)", Endpoint: "dns.google:853", Mode: "dot", Note: "RFC 7858 DNS-over-TLS"},
-		{ID: "cloudflare-dot", Name: "Cloudflare DNS (DoT)", Endpoint: "1.1.1.1:853", Mode: "dot", Note: "RFC 7858 DNS-over-TLS"},
-		{ID: "quad9-dot", Name: "Quad9 DNS (DoT)", Endpoint: "9.9.9.9:853", Mode: "dot", Note: "RFC 7858 DNS-over-TLS"},
-	}
+	return BuiltinPresets()
 }
 
 type googleRR struct {
@@ -65,7 +56,9 @@ func RunQuery(ctx context.Context, req model.QueryRequest) *model.Session {
 		Status:    "ok",
 		Packets:   []model.Packet{},
 		Timings:   []model.Timing{},
+		Logs:      []model.LogEntry{},
 	}
+	ctx = withSession(ctx, s)
 	defer func() {
 		s.TotalMs = float64(time.Since(started).Microseconds()) / 1000
 	}()
@@ -89,11 +82,13 @@ func RunQuery(ctx context.Context, req model.QueryRequest) *model.Session {
 	}
 	s.Endpoint = req.Endpoint
 
+	emitStage(ctx, "dns", "info", fmt.Sprintf("Start %s %s %s → %s", strings.ToUpper(req.Mode), s.QueryType, s.QueryName, req.Endpoint))
 	queryBytes, err := parse.EncodeDNSQuery(s.QueryName, s.QueryType, req.RD, req.CD, req.DO, req.EDNS, req.EDNSSubnet, false)
 	if err != nil {
-		return failSession(s, "encode DNS query: "+err.Error())
+		return failSession(ctx, s, "encode DNS query: "+err.Error())
 	}
 	_, queryInfo := parse.ParseDNS(queryBytes, 0)
+	emitStage(ctx, "dns", "ok", fmt.Sprintf("Encoded DNS wire query (%d bytes, RD=%t CD=%t DO=%t EDNS0=%t)", len(queryBytes), req.RD, req.CD, req.DO, req.EDNS))
 
 	switch req.Mode {
 	case "doh-rfc8484", "doh-google":
@@ -118,7 +113,7 @@ func RunQuery(ctx context.Context, req model.QueryRequest) *model.Session {
 
 		res, err := H2Request(ctx, req, req.Endpoint, queryBytes, getRFC8484, googleParams)
 		if err != nil {
-			return failSession(s, err.Error())
+			return failSession(ctx, s, err.Error())
 		}
 		s.TLSServer = res.ServerCert
 		s.ALPN = res.TLSInfo.ALPN
@@ -182,7 +177,7 @@ func RunQuery(ctx context.Context, req model.QueryRequest) *model.Session {
 		s.Packets = append(s.Packets, parse.ComposePacket(rxOpts))
 
 		if res.Status != 200 {
-			return failSession(s, fmt.Sprintf("HTTP status %d: %s", res.Status, strings.TrimSpace(string(res.Body))))
+			return failSession(ctx, s, fmt.Sprintf("HTTP status %d: %s", res.Status, strings.TrimSpace(string(res.Body))))
 		}
 
 		if req.Mode == "doh-rfc8484" {
@@ -193,7 +188,7 @@ func RunQuery(ctx context.Context, req model.QueryRequest) *model.Session {
 		} else {
 			var gj googleResponse
 			if err := json.Unmarshal(res.Body, &gj); err != nil {
-				return failSession(s, "parse Google DoH JSON: "+err.Error())
+				return failSession(ctx, s, "parse Google DoH JSON: "+err.Error())
 			}
 			s.JSONText = string(res.Body)
 			s.DNSStatus = dns.RcodeToString[gj.Status]
@@ -216,12 +211,13 @@ func RunQuery(ctx context.Context, req model.QueryRequest) *model.Session {
 				))
 			}
 		}
+		finishLog(ctx, s)
 		return s
 
 	case "dot":
 		res, err := DotRequest(ctx, req, req.Endpoint, queryBytes)
 		if err != nil {
-			return failSession(s, err.Error())
+			return failSession(ctx, s, err.Error())
 		}
 		s.TLSServer = res.ServerCert
 		s.ALPN = res.TLSInfo.ALPN
@@ -260,10 +256,11 @@ func RunQuery(ctx context.Context, req model.QueryRequest) *model.Session {
 		s.DNSStatus = dnsInfo.Rcode
 		s.Answers = dnsInfo.Answers
 		s.Summary = dnsInfo.Summary
+		finishLog(ctx, s)
 		return s
 
 	default:
-		return failSession(s, fmt.Sprintf("unsupported mode %q", req.Mode))
+		return failSession(ctx, s, fmt.Sprintf("unsupported mode %q", req.Mode))
 	}
 }
 
@@ -299,10 +296,16 @@ func methodOf(getRFC8484, google bool) string {
 	return "POST"
 }
 
-func failSession(s *model.Session, msg string) *model.Session {
+func finishLog(ctx context.Context, s *model.Session) {
+	emitStage(ctx, "parse", "ok", fmt.Sprintf("Dissected %d frames · RCODE %s · %d answers", len(s.Packets), s.DNSStatus, len(s.Answers)))
+	emitStage(ctx, "done", "ok", "Capture complete")
+}
+
+func failSession(ctx context.Context, s *model.Session, msg string) *model.Session {
 	s.Status = "error"
 	s.Error = msg
 	s.Summary = "Query failed: " + msg
+	emitStage(ctx, "error", "error", msg)
 	return s
 }
 

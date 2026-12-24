@@ -61,28 +61,37 @@ type Answer struct {
 	Data  string `json:"data"`
 }
 
+// LogEntry records a single capture stage event for live UI display.
+type LogEntry struct {
+	Time    string `json:"time"`
+	Stage   string `json:"stage"`
+	Level   string `json:"level"` // info | ok | warn | error
+	Message string `json:"message"`
+}
+
 // Session holds the complete trace of one query.
 type Session struct {
-	ID         string   `json:"id"`
-	Mode       string   `json:"mode"`
-	Endpoint   string   `json:"endpoint"`
-	QueryName  string   `json:"queryName"`
-	QueryType  string   `json:"queryType"`
-	Status     string   `json:"status"` // ok | error
-	Error      string   `json:"error,omitempty"`
-	StartedAt  string   `json:"startedAt"`
-	TotalMs    float64  `json:"totalMs"`
-	Packets    []Packet `json:"packets"`
-	Timings    []Timing `json:"timings"`
-	Summary    string   `json:"summary"`
-	JSONText   string   `json:"jsonText,omitempty"`
-	TLSServer  string   `json:"tlsServer,omitempty"`
-	ALPN       string   `json:"alpn,omitempty"`
-	TLSVersion string   `json:"tlsVersion,omitempty"`
-	Cipher     string   `json:"cipher,omitempty"`
-	HTTPStatus int      `json:"httpStatus,omitempty"`
-	DNSStatus  string   `json:"dnsStatus,omitempty"`
-	Answers    []Answer `json:"answers,omitempty"`
+	ID         string     `json:"id"`
+	Mode       string     `json:"mode"`
+	Endpoint   string     `json:"endpoint"`
+	QueryName  string     `json:"queryName"`
+	QueryType  string     `json:"queryType"`
+	Status     string     `json:"status"` // ok | error
+	Error      string     `json:"error,omitempty"`
+	StartedAt  string     `json:"startedAt"`
+	TotalMs    float64    `json:"totalMs"`
+	Packets    []Packet   `json:"packets"`
+	Timings    []Timing   `json:"timings"`
+	Logs       []LogEntry `json:"logs"`
+	Summary    string     `json:"summary"`
+	JSONText   string     `json:"jsonText,omitempty"`
+	TLSServer  string     `json:"tlsServer,omitempty"`
+	ALPN       string     `json:"alpn,omitempty"`
+	TLSVersion string     `json:"tlsVersion,omitempty"`
+	Cipher     string     `json:"cipher,omitempty"`
+	HTTPStatus int        `json:"httpStatus,omitempty"`
+	DNSStatus  string     `json:"dnsStatus,omitempty"`
+	Answers    []Answer   `json:"answers,omitempty"`
 }
 
 // QueryRequest is sent from the UI to the Go backend.

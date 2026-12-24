@@ -46,12 +46,31 @@ func (a *App) startup(ctx context.Context) {
 
 // RunQuery executes a DoH (RFC 8484 / Google JSON) or DoT (RFC 7858) debug query.
 func (a *App) RunQuery(req model.QueryRequest) *model.Session {
-	return client.RunQuery(a.ctx, req)
+	return client.RunQueryWithLog(a.ctx, req, func(e model.LogEntry) {
+		if a.ctx != nil {
+			runtime.EventsEmit(a.ctx, "query:log", e)
+		}
+	})
 }
 
-// GetPresets returns built-in resolver endpoints.
+// GetPresets returns built-in and user-managed resolver endpoints.
 func (a *App) GetPresets() []model.Preset {
-	return client.Presets()
+	return client.LoadPresets()
+}
+
+// SavePreset creates or updates a resolver preset.
+func (a *App) SavePreset(p model.Preset) ([]model.Preset, error) {
+	return client.SavePreset(p)
+}
+
+// DeletePreset removes a resolver preset by ID.
+func (a *App) DeletePreset(id string) []model.Preset {
+	return client.DeletePreset(id)
+}
+
+// ResetPresets restores the built-in presets.
+func (a *App) ResetPresets() []model.Preset {
+	return client.ResetPresets()
 }
 
 // Version returns the backend version string (injected at build time).

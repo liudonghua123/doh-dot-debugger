@@ -4,6 +4,8 @@ import {model} from '../models';
 
 export function CheckUpdate(arg1:boolean):Promise<model.UpdateInfo>;
 
+export function DeletePreset(arg1:string):Promise<Array<model.Preset>>;
+
 export function GetPresets():Promise<Array<model.Preset>>;
 
 export function GetUpdateConfig():Promise<model.UpdateConfig>;
@@ -12,7 +14,11 @@ export function OpenExternal(arg1:string):Promise<void>;
 
 export function RepoSlug():Promise<string>;
 
+export function ResetPresets():Promise<Array<model.Preset>>;
+
 export function RunQuery(arg1:model.QueryRequest):Promise<model.Session>;
+
+export function SavePreset(arg1:model.Preset):Promise<Array<model.Preset>>;
 
 export function SetUpdateConfig(arg1:model.UpdateConfig):Promise<model.UpdateConfig>;
 
