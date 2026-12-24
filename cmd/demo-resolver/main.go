@@ -18,6 +18,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -30,16 +31,24 @@ func main() {
 	flag.Parse()
 
 	cfg := selfSignedTLS()
-	dohLn, err := tls.Listen("tcp", *dohAddr, cfg)
+	rawLn, err := net.Listen("tcp", *dohAddr)
 	if err != nil {
 		log.Fatal(err)
+	}
+	var dohLn net.Listener = tls.NewListener(rawLn, cfg)
+	if os.Getenv("DOH_VERBOSE") == "1" {
+		log.Printf("verbose raw-conn logging enabled")
+		dohLn = tls.NewListener(verboseListener{rawLn}, cfg)
 	}
 	dotLn, err := tls.Listen("tcp", *dotAddr, cfg)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	srv := &http.Server{Handler: http.HandlerFunc(dohHandler)}
+	srv := &http.Server{
+		Handler:  http.HandlerFunc(dohHandler),
+		ErrorLog: log.New(os.Stderr, "h2srv: ", log.LstdFlags|log.Lshortfile),
+	}
 	srv.Protocols = &http.Protocols{}
 	srv.Protocols.SetHTTP2(true)
 	srv.Protocols.SetUnencryptedHTTP2(false)
@@ -53,7 +62,39 @@ func main() {
 	select {}
 }
 
+// verboseListener logs raw connection reads/writes when DOH_VERBOSE=1,
+// to trace exactly what bytes arrive and which errors the TLS layer sees.
+type verboseListener struct{ net.Listener }
+
+func (l verboseListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	if os.Getenv("DOH_VERBOSE") == "1" {
+		return verboseConn{c}, nil
+	}
+	return c, nil
+}
+
+type verboseConn struct{ net.Conn }
+
+func (c verboseConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	log.Printf("conn-read n=%d err=%v first=% x", n, err, b[:min(n, 8)])
+	return n, err
+}
+func (c verboseConn) Write(b []byte) (int, error) {
+	n, err := c.Conn.Write(b)
+	log.Printf("conn-write n=%d err=%v first=% x", n, err, b[:min(n, 8)])
+	return n, err
+}
+func (c verboseConn) Close() error { log.Printf("conn-close"); return c.Conn.Close() }
+
 func dohHandler(w http.ResponseWriter, r *http.Request) {
+	if os.Getenv("DOH_VERBOSE") == "1" {
+		log.Printf("handler: %s %s proto=%s", r.Method, r.URL.String(), r.Proto)
+	}
 	switch r.URL.Path {
 	case "/dns-query":
 		var q []byte

@@ -1,0 +1,28 @@
+[package]
+name = "doh-dot-debugger-gpui"
+version = "1.0.1"
+edition = "2021"
+license = "MIT"
+description = "Cross-platform DoH / DoT debugger with Wireshark-style layered inspection, rebuilt on Rust + GPUI"
+default-run = "doh-dot-debugger-gpui"
+
+[[bin]]
+name = "doh-dot-debugger-gpui"
+path = "src/main.rs"
+
+[dependencies]
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["font-kit"] }
+# Compile Metal shaders at runtime (avoids requiring the Xcode Metal Toolchain at build time).
+gpui_platform_apple = { version = "0.3.0", features = ["runtime_shaders"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "0.26"
+fluke-hpack = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
